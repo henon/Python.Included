@@ -178,7 +178,9 @@ namespace Python.Deployment
 
         private static string GetLibDirectory()
         {
-            var lib = Path.Combine(EmbeddedPythonHome, "Lib");
+            var lib = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                ? Path.Combine(EmbeddedPythonHome, "lib", "python3.13", "site-packages")
+                : Path.Combine(EmbeddedPythonHome, "Lib");
             if (!Directory.Exists(lib))
             {
                 Directory.CreateDirectory(lib);
@@ -204,6 +206,8 @@ namespace Python.Deployment
                 catch (Exception)
                 {
                     Console.WriteLine("Error extracting zip file: " + wheelPath);
+                    if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                        throw;
                 }
 
                 // modify _pth file
@@ -231,21 +235,22 @@ namespace Python.Deployment
             string module_name = resource_name.Split('-').FirstOrDefault();
             if (string.IsNullOrWhiteSpace(module_name))
                 throw new ArgumentException($"The resource name '{resource_name}' did not contain a valid module name");
-            string libDir = Path.Combine(EmbeddedPythonHome, "Lib");
+            string libDir = GetLibDirectory();
             if (!Directory.Exists(libDir))
                 Directory.CreateDirectory(libDir);
             string module_path = Path.Combine(libDir, module_name);
             if (!force && Directory.Exists(module_path))
                 return;
 
-            string wheelPath = Path.Combine(libDir, key);
-            string pipPath = Path.Combine(EmbeddedPythonHome, "Scripts", "pip3");
-
+            string wheelPath = Path.Combine(libDir, RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? resource_name : key);
             CopyEmbeddedResourceToFile(assembly, key, wheelPath, force);
 
             await TryInstallPip(token: token).ConfigureAwait(false);
 
-            await RunCommand($"\"{pipPath}\" install \"{wheelPath}\"", token).ConfigureAwait(false);
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                await RunPipCommand($"-m pip install \"{wheelPath}\"", token).ConfigureAwait(false);
+            else
+                await RunCommand($"\"{Path.Combine(EmbeddedPythonHome, "Scripts", "pip3")}\" install \"{wheelPath}\"", token).ConfigureAwait(false);
         }
 
         private static void CopyEmbeddedResourceToFile(Assembly assembly, string resourceName, string filePath, bool force = false)
@@ -272,6 +277,8 @@ namespace Python.Deployment
             {
                 Log($"Error: unable to extract embedded resource '{resourceName}' from  {assembly.FullName}: " +
                     e.Message);
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                    throw;
             }
         }
 
@@ -320,6 +327,12 @@ namespace Python.Deployment
         /// </param>
         public static async Task InstallPip(Action<float> progress = null, CancellationToken token = default)
         {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                await RunPipCommand("-m ensurepip --upgrade", token, progress).ConfigureAwait(false);
+                return;
+            }
+
             string libDir = Path.Combine(EmbeddedPythonHome, "Lib");
 
             if (!Directory.Exists(libDir))
@@ -353,6 +366,8 @@ namespace Python.Deployment
                 }
                 catch
                 {
+                    if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                        throw;
                     throw new FileNotFoundException("pip is not installed");
                 }
             }
@@ -361,13 +376,17 @@ namespace Python.Deployment
 
         public static bool IsPythonInstalled()
         {
-            return File.Exists(Path.Combine(EmbeddedPythonHome, "python.exe"));
+            return File.Exists(RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                ? Path.Combine(EmbeddedPythonHome, "bin", "python3")
+                : Path.Combine(EmbeddedPythonHome, "python.exe"));
 
         }
 
         public static bool IsPipInstalled()
         {
-            return File.Exists(Path.Combine(EmbeddedPythonHome, "Scripts", "pip.exe"));
+            return RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                ? Directory.Exists(Path.Combine(EmbeddedPythonHome, "lib", "python3.13", "site-packages", "pip"))
+                : File.Exists(Path.Combine(EmbeddedPythonHome, "Scripts", "pip.exe"));
         }
 
         public static bool IsModuleInstalled(string module)
@@ -375,7 +394,9 @@ namespace Python.Deployment
             if (!IsPythonInstalled())
                 return false;
 
-            string moduleDir = Path.Combine(EmbeddedPythonHome, "Lib", "site-packages", module);
+            string moduleDir = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                ? Path.Combine(EmbeddedPythonHome, "lib", "python3.13", "site-packages", module)
+                : Path.Combine(EmbeddedPythonHome, "Lib", "site-packages", module);
             return Directory.Exists(moduleDir) && File.Exists(Path.Combine(moduleDir, "__init__.py"));
         }
 
@@ -387,7 +408,12 @@ namespace Python.Deployment
                 string args = null;
                 string filename = null;
                 ProcessStartInfo startInfo = new ProcessStartInfo();
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    filename = "/bin/bash";
+                    args = $"-c \"{command.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
+                }
+                else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
                 {
                     // Unix/Linux/macOS specific command execution
                     filename = "/bin/bash";
@@ -456,7 +482,9 @@ namespace Python.Deployment
             Process process = new Process();
             try
             {
-                var pythonPath = Path.Combine(EmbeddedPythonHome, "python.exe");
+                var pythonPath = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                    ? Path.Combine(EmbeddedPythonHome, "bin", "python3")
+                    : Path.Combine(EmbeddedPythonHome, "python.exe");
 
                 Log($"> \"{pythonPath}\" {pipArguments}");
 
@@ -507,14 +535,20 @@ namespace Python.Deployment
                     progress?.Invoke(100.0f);
 
                 Log(" => exit code " + process.ExitCode);
+                if (process.ExitCode != 0 && RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                    throw new InvalidOperationException("Python command failed with exit code " + process.ExitCode);
             }
             catch (OperationCanceledException)
             {
                 Log("RunPipCommand: Cancelled");
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                    throw;
             }
             catch (Exception e)
             {
                 Log($"RunPipCommand: Error with arguments: '{pipArguments}'\r\n{e.Message}");
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                    throw;
             }
             finally
             {

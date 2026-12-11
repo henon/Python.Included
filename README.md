@@ -4,13 +4,13 @@
 
 Python.Included is an automatic deployment mechanism for .NET packages which depend on the embedded Python distribution. This allows  libraries depending on Python and/or Python packages to be deployed via Nuget without having to worry about any local Python installations. 
 
-It packages embedded Python (python-3.13.0-embed-amd64.zip) in its .NET assembly and automatically deploys it in the user's home directory upon first execution. On subsequent runs, it will find Python already deployed and therefor doesn't install it again. It also features a Python package (\*.whl) installer which Numpy.NET uses to install the NumPy wheel into the embedded Python installation. Last but not least, for packages that are too big to package into .NET nugets, there is support for installing those with `pip`.
+On Windows it packages the Python 3.13.12 x64 embedded distribution in its .NET assembly. On macOS, the first setup downloads a SHA-256-verified Python 3.13.12 distribution from [python-build-standalone](https://github.com/astral-sh/python-build-standalone); an internet connection is required. macOS Intel and Apple Silicon processes are supported. Subsequent runs reuse the installation. Python packages can be installed from wheels or using `pip`.
 
 Note: Python.Included only implements deployment on top of [pythonnet_netstandard](https://github.com/henon/pythonnet_netstandard). If you do not need (or want) the automatic deployment of embedded Python you should use that.
 
 ### Getting Started
 
-Just reference Python.Included via NuGet, call `await Installer.SetupPython();` and you are ready to interop with [Python.NET](http://pythonnet.github.io/). It is completely irrelevant wether or not you have any local Python installations of any kind.
+Just reference Python.Included via NuGet, call `await Installer.SetupPython();` and you are ready to interop with [Python.NET](http://pythonnet.github.io/). No local Python installation is required.
 
 This short example initializes Python.Included and prints the version of the included Python installation by calling Python's `sys.version`:
 ```c#
@@ -51,7 +51,7 @@ var numpy = Py.Import("numpy");
 
 `Installer.InstallWheel(Assembly assembly, string resource_name)` loads the wheel from the given assembly and installs it into the embedded python installation. 
 
-NOTE: Make sure the wheel file is compatible to the version of Python which Python.Included installs (v3.7.3 x64). Also, while it works fine with numpy, not every python package can easily be embedded due to its size. Some might require extra installation routines which are not supported by `InstallWheel`. In that case, use pip to download and install such packages as described below.
+NOTE: Make sure the wheel matches Python 3.13 and the operating system and process architecture. Windows wheels cannot be used on macOS. Some packages require installation routines that are not supported by `InstallWheel`; use pip for those.
 
 ### Installing Python libraries with pip
 
@@ -70,7 +70,7 @@ Check out the example project `TestPipInstallation` to try it out.
 
 ### Project Status
 
-The code is stable for Windows. For testing on other platforms help is wanted.
+Windows and macOS are supported by `Python.Included`. On macOS, the downloaded runtime is provided by python-build-standalone rather than python.org; see its [documented build-time path limitations](https://gregoryszorc.com/docs/python-build-standalone/main/quirks.html#references-to-build-time-paths) when compiling native extensions. The default `Python.Deployment` download source remains Windows-only. Help testing other platforms is welcome.
 
 ### Projects using Python.Included
 * [Numpy.NET](https://github.com/SciSharp/Numpy.NET)
